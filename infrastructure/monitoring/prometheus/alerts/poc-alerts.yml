@@ -1,0 +1,143 @@
+groups:
+  # ── Alertes Kogito Process Engine ────────────────────────────
+  - name: kogito-process-alerts
+    interval: 30s
+    rules:
+
+      - alert: KogitoProcessHighErrorRate
+        expr: |
+          rate(loan_process_errors_total[5m]) > 0.1
+        for: 2m
+        labels:
+          severity: critical
+          team: engineering
+        annotations:
+          summary: "Kogito loan process error rate is high"
+          description: "Error rate > 10% over last 5 minutes. Current: {{ $value | humanize }}req/s"
+          runbook: "https://wiki.poc.local/runbooks/kogito-process-errors"
+
+      - alert: KogitoNoProcessesStarted
+        expr: |
+          rate(loan_process_started_total[10m]) == 0
+        for: 5m
+        labels:
+          severity: warning
+          team: engineering
+        annotations:
+          summary: "No Kogito loan processes started in 10 minutes"
+          description: "Possible API or messaging issue"
+
+      - alert: KogitoActiveProcessesSpiking
+        expr: |
+          loan_process_active > 500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Large number of active Kogito process instances"
+          description: "{{ $value }} active instances — possible backlog"
+
+  # ── Alertes Kafka ─────────────────────────────────────────────
+  - name: kafka-alerts
+    rules:
+
+      - alert: KafkaConsumerLagHigh
+        expr: |
+          kafka_consumergroup_lag{group="kogito-loan-group"} > 1000
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Kafka consumer lag is high for kogito-loan-group"
+          description: "Topic {{ $labels.topic }}: lag = {{ $value }}"
+
+      - alert: KafkaBrokerDown
+        expr: |
+          up{job="kafka"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kafka broker is down"
+          description: "Kafka broker {{ $labels.instance }} is unreachable"
+
+  # ── Alertes PostgreSQL ────────────────────────────────────────
+  - name: postgresql-alerts
+    rules:
+
+      - alert: PostgreSQLDown
+        expr: |
+          up{job=~"postgres.*"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "PostgreSQL instance is down"
+          description: "PostgreSQL {{ $labels.job }} is unreachable"
+
+      - alert: PostgreSQLConnectionsHigh
+        expr: |
+          pg_stat_database_numbackends{datname="kogito"} > 80
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "PostgreSQL Kogito has high connection count"
+          description: "{{ $value }} active connections (threshold: 80)"
+
+  # ── Alertes JVM ───────────────────────────────────────────────
+  - name: jvm-alerts
+    rules:
+
+      - alert: JVMHeapUsageHigh
+        expr: |
+          jvm_memory_used_bytes{area="heap"} /
+          jvm_memory_max_bytes{area="heap"} > 0.85
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "JVM heap usage above 85%"
+          description: "Application {{ $labels.application }}: heap at {{ $value | humanizePercentage }}"
+
+      - alert: JVMGCPressureHigh
+        expr: |
+          rate(jvm_gc_pause_seconds_sum[5m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High JVM GC pressure detected"
+          description: "GC spending > 500ms/s on {{ $labels.application }}"
+
+  # ── Alertes SLA ───────────────────────────────────────────────
+  - name: sla-alerts
+    rules:
+
+      - alert: LoanAPILatencyHigh
+        expr: |
+          histogram_quantile(0.95,
+            rate(http_server_requests_seconds_bucket{uri="/api/loans"}[5m])
+          ) > 2.0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Loan API p95 latency above 2 seconds"
+          description: "Current p95: {{ $value | humanizeDuration }}"
+
+      - alert: LoanAPIErrorRateHigh
+        expr: |
+          rate(http_server_requests_seconds_count{
+            uri=~"/api/loans.*",
+            status=~"5.."
+          }[5m]) /
+          rate(http_server_requests_seconds_count{
+            uri=~"/api/loans.*"
+          }[5m]) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Loan API 5xx error rate above 5%"
+          description: "Error rate: {{ $value | humanizePercentage }}"

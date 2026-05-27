@@ -1,0 +1,115 @@
+{
+  "realm": "loan-poc",
+  "displayName": "Loan PoC Realm",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "refreshTokenMaxReuse": 0,
+
+  "roles": {
+    "realm": [
+      { "name": "applicant",     "description": "Can submit loan applications" },
+      { "name": "loan-officer",  "description": "Can review and decide on loans" },
+      { "name": "admin",         "description": "Full access" },
+      { "name": "actuator",      "description": "Metrics and health access" }
+    ]
+  },
+
+  "clients": [
+    {
+      "clientId": "kogito-loan-service",
+      "name": "Kogito Loan Service",
+      "description": "Kogito process service backend",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "kogito-secret",
+      "bearerOnly": false,
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": true,
+      "redirectUris": ["http://localhost:8081/*"],
+      "webOrigins": ["http://localhost:8081"],
+      "defaultRoles": ["applicant"],
+      "protocolMappers": [
+        {
+          "name": "realm-roles-mapper",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "multivalued": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "camunda7-loan-service",
+      "name": "Camunda 7 Loan Service",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "camunda-secret",
+      "bearerOnly": false,
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "redirectUris": ["http://localhost:8080/*"],
+      "webOrigins": ["http://localhost:8080"]
+    },
+    {
+      "clientId": "loan-frontend",
+      "name": "Loan Frontend SPA",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://localhost:3001/*", "http://localhost:8080/*"],
+      "webOrigins": ["*"]
+    }
+  ],
+
+  "users": [
+    {
+      "username": "applicant1",
+      "email": "applicant1@poc.local",
+      "firstName": "Ahmed",
+      "lastName": "El Mansouri",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "password123", "temporary": false }],
+      "realmRoles": ["applicant"]
+    },
+    {
+      "username": "officer1",
+      "email": "officer1@poc.local",
+      "firstName": "Sara",
+      "lastName": "Benali",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "password123", "temporary": false }],
+      "realmRoles": ["loan-officer", "applicant"]
+    },
+    {
+      "username": "admin",
+      "email": "admin@poc.local",
+      "firstName": "Admin",
+      "lastName": "User",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [{ "type": "password", "value": "admin123", "temporary": false }],
+      "realmRoles": ["admin", "loan-officer", "applicant", "actuator"]
+    }
+  ],
+
+  "groups": [
+    {
+      "name": "loan-officers",
+      "realmRoles": ["loan-officer"]
+    }
+  ]
+}

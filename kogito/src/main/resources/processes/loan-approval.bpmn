@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             xmlns:tns="https://poc.migration/kogito"
+             targetNamespace="https://poc.migration/kogito"
+             typeLanguage="http://www.java.com/javaTypes"
+             expressionLanguage="http://www.mvel.org/2.0"
+             xmlns:kogito="https://sonataflow.org/workflow"
+             id="loan-approval-kogito"
+             name="Loan Approval Process - Kogito">
+
+  <!-- 
+    MIGRATION NOTES (Epic 3 - Migration Factory):
+    - Java Delegates → CDI Beans / WorkItemHandlers
+    - External Task (credit-scoring) → CloudEvent via Kafka
+    - Camunda OIDC → Keycloak JWT with Quarkus OIDC
+    - History level → Kogito Data Index + Audit events
+    - Variables: Java objects → JSON schema
+  -->
+
+  <itemDefinition id="_loanRequestItem" structureRef="com.poc.kogito.model.LoanRequest"/>
+  <itemDefinition id="_loanResponseItem" structureRef="com.poc.kogito.model.LoanDecision"/>
+
+  <interface id="_validateService" name="ValidateApplicationService"
+             implementationRef="com.poc.kogito.service.ValidateApplicationService">
+    <operation id="_validateOp" name="validate">
+      <inMessageRef>_loanRequestItem</inMessageRef>
+    </operation>
+  </interface>
+
+  <interface id="_notifyService" name="NotificationService"
+             implementationRef="com.poc.kogito.service.NotificationService">
+    <operation id="_notifyOp" name="sendNotification">
+      <inMessageRef>_loanResponseItem</inMessageRef>
+    </operation>
+  </interface>
+
+  <!-- CloudEvents message definitions for Kafka -->
+  <message id="CreditScoringRequestMsg" name="credit-scoring-request"
+           itemRef="_loanRequestItem"/>
+  <message id="CreditScoringResponseMsg" name="credit-scoring-response"
+           itemRef="_loanResponseItem"/>
+
+  <process id="loan-approval" name="Loan Approval" isExecutable="true"
+           processType="Public">
+
+    <!-- Start Event -->
+    <startEvent id="StartEvent_1" name="Loan Request">
+      <dataOutput id="StartOutput" name="loanRequest" itemSubjectRef="_loanRequestItem"/>
+      <dataOutputAssociation>
+        <sourceRef>StartOutput</sourceRef>
+        <targetRef>loanRequest</targetRef>
+      </dataOutputAssociation>
+      <outgoing>Flow_start_validate</outgoing>
+    </startEvent>
+
+    <!-- Process Variables -->
+    <property id="loanRequest" name="loanRequest" itemSubjectRef="_loanRequestItem"/>
+    <property id="applicationValid" name="applicationValid" itemSubjectRef="http://www.java.com/javaTypes:Boolean"/>
+    <property id="creditScore" name="creditScore" itemSubjectRef="http://www.java.com/javaTypes:Integer"/>
+    <property id="finalDecision" name="finalDecision" itemSubjectRef="http://www.java.com/javaTypes:String"/>
+    <property id="rejectionReason" name="rejectionReason" itemSubjectRef="http://www.java.com/javaTypes:String"/>
+
+    <!-- Validate Application - CDI Bean (replaces JavaDelegate) -->
+    <serviceTask id="Task_ValidateApplication" name="Validate Application"
+                 implementation="##WebService"
+                 operationRef="_validateOp">
+      <incoming>Flow_start_validate</incoming>
+      <outgoing>Flow_validate_gateway</outgoing>
+      <ioSpecification>
+        <dataInput id="ValidateInput" name="loanRequest"/>
+        <dataOutput id="ValidateOutput" name="applicationValid"/>
+      </ioSpecification>
+    </serviceTask>
+
+    <!-- Validation Gateway -->
+    <exclusiveGateway id="Gateway_Valid" name="Valid?">
+      <incoming>Flow_validate_gateway</incoming>
+      <outgoing>Flow_valid_scoring</outgoing>
+      <outgoing>Flow_invalid_reject</outgoing>
+    </exclusiveGateway>
+
+    <!-- Credit Scoring - CloudEvent via Kafka (replaces External Task) -->
+    <sendTask id="Task_RequestScoring" name="Request Credit Score"
+              messageRef="CreditScoringRequestMsg">
+      <incoming>Flow_valid_scoring</incoming>
+      <outgoing>Flow_wait_score</outgoing>
+    </sendTask>
+
+    <!-- Intermediate Catch Event - Wait for scoring response via Kafka -->
+    <intermediateCatchEvent id="Event_WaitScore" name="Wait Credit Score">
+      <incoming>Flow_wait_score</incoming>
+      <outgoing>Flow_score_gateway</outgoing>
+      <messageEventDefinition id="ScoreResponseDef"
+                               messageRef="CreditScoringResponseMsg"/>
+    </intermediateCatchEvent>
+
+    <!-- Score Decision Gateway -->
+    <exclusiveGateway id="Gateway_Score" name="Score?">
+      <incoming>Flow_score_gateway</incoming>
+      <outgoing>Flow_auto_approve</outgoing>
+      <outgoing>Flow_auto_reject</outgoing>
+      <outgoing>Flow_manual_review</outgoing>
+    </exclusiveGateway>
+
+    <!-- Human Task - Manual Review (replaces Camunda UserTask with form key) -->
+    <userTask id="Task_ManualReview" name="Manual Review"
+              implementation="##unspecified">
+      <incoming>Flow_manual_review</incoming>
+      <outgoing>Flow_review_gateway</outgoing>
+      <potentialOwner>
+        <resourceAssignmentExpression>
+          <formalExpression>loan-officers</formalExpression>
+        </resourceAssignmentExpression>
+      </potentialOwner>
+    </userTask>
+
+    <!-- Review Gateway -->
+    <exclusiveGateway id="Gateway_Review" name="Review?">
+      <incoming>Flow_review_gateway</incoming>
+      <outgoing>Flow_review_approve</outgoing>
+      <outgoing>Flow_review_reject</outgoing>
+    </exclusiveGateway>
+
+    <!-- Send Approval Notification -->
+    <serviceTask id="Task_Approve" name="Send Approval"
+                 operationRef="_notifyOp">
+      <incoming>Flow_auto_approve</incoming>
+      <incoming>Flow_review_approve</incoming>
+      <outgoing>Flow_approved_end</outgoing>
+    </serviceTask>
+
+    <!-- Send Rejection Notification -->
+    <serviceTask id="Task_Reject" name="Send Rejection"
+                 operationRef="_notifyOp">
+      <incoming>Flow_invalid_reject</incoming>
+      <incoming>Flow_auto_reject</incoming>
+      <incoming>Flow_review_reject</incoming>
+      <outgoing>Flow_rejected_end</outgoing>
+    </serviceTask>
+
+    <!-- End Events -->
+    <endEvent id="EndEvent_Approved" name="Approved"/>
+    <endEvent id="EndEvent_Rejected" name="Rejected"/>
+
+    <!-- Sequence Flows -->
+    <sequenceFlow id="Flow_start_validate" sourceRef="StartEvent_1" targetRef="Task_ValidateApplication"/>
+    <sequenceFlow id="Flow_validate_gateway" sourceRef="Task_ValidateApplication" targetRef="Gateway_Valid"/>
+    <sequenceFlow id="Flow_valid_scoring" name="Valid" sourceRef="Gateway_Valid" targetRef="Task_RequestScoring">
+      <conditionExpression xsi:type="tFormalExpression">return applicationValid == true;</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_invalid_reject" name="Invalid" sourceRef="Gateway_Valid" targetRef="Task_Reject">
+      <conditionExpression xsi:type="tFormalExpression">return applicationValid == false;</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_wait_score" sourceRef="Task_RequestScoring" targetRef="Event_WaitScore"/>
+    <sequenceFlow id="Flow_score_gateway" sourceRef="Event_WaitScore" targetRef="Gateway_Score"/>
+    <sequenceFlow id="Flow_auto_approve" name=">=700" sourceRef="Gateway_Score" targetRef="Task_Approve">
+      <conditionExpression xsi:type="tFormalExpression">return creditScore >= 700;</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_auto_reject" name="&lt;500" sourceRef="Gateway_Score" targetRef="Task_Reject">
+      <conditionExpression xsi:type="tFormalExpression">return creditScore &lt; 500;</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_manual_review" name="500-699" sourceRef="Gateway_Score" targetRef="Task_ManualReview">
+      <conditionExpression xsi:type="tFormalExpression">return creditScore >= 500 &amp;&amp; creditScore &lt; 700;</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_review_gateway" sourceRef="Task_ManualReview" targetRef="Gateway_Review"/>
+    <sequenceFlow id="Flow_review_approve" name="Approved" sourceRef="Gateway_Review" targetRef="Task_Approve">
+      <conditionExpression xsi:type="tFormalExpression">return "APPROVED".equals(finalDecision);</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_review_reject" name="Rejected" sourceRef="Gateway_Review" targetRef="Task_Reject">
+      <conditionExpression xsi:type="tFormalExpression">return "REJECTED".equals(finalDecision);</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_approved_end" sourceRef="Task_Approve" targetRef="EndEvent_Approved"/>
+    <sequenceFlow id="Flow_rejected_end" sourceRef="Task_Reject" targetRef="EndEvent_Rejected"/>
+
+  </process>
+</definitions>

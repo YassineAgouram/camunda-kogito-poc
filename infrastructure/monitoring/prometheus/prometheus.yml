@@ -1,0 +1,66 @@
+# ============================================================
+# Prometheus Configuration (Epic 2.3 - Observability)
+# Scrapes Camunda 7, Kogito, Kafka, PostgreSQL, Keycloak
+# ============================================================
+
+global:
+  scrape_interval:     15s
+  evaluation_interval: 15s
+  external_labels:
+    environment: 'local-poc'
+    project: 'camunda-kogito-migration'
+
+rule_files:
+  - "alerts/*.yml"
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+scrape_configs:
+
+  # ── Prometheus self-monitoring ────────────────────────────────
+  - job_name: 'prometheus'
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ── Camunda 7 (Spring Boot Actuator) ─────────────────────────
+  - job_name: 'camunda7'
+    metrics_path: '/actuator/prometheus'
+    static_configs:
+      - targets: ['camunda7-app:8080']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'camunda7'
+
+  # ── Kogito / Quarkus (Micrometer) ────────────────────────────
+  - job_name: 'kogito'
+    metrics_path: '/q/metrics'
+    static_configs:
+      - targets: ['kogito-app:8080']
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: 'kogito'
+
+  # ── Kafka (JMX Exporter via Confluent metrics reporter) ──────
+  - job_name: 'kafka'
+    static_configs:
+      - targets: ['kafka:9101']
+
+  # ── PostgreSQL Exporter ───────────────────────────────────────
+  - job_name: 'postgres-camunda'
+    static_configs:
+      - targets: ['postgres-exporter-camunda:9187']
+
+  - job_name: 'postgres-kogito'
+    static_configs:
+      - targets: ['postgres-exporter-kogito:9187']
+
+  # ── Keycloak ─────────────────────────────────────────────────
+  - job_name: 'keycloak'
+    metrics_path: '/realms/master/metrics'
+    static_configs:
+      - targets: ['keycloak:8080']

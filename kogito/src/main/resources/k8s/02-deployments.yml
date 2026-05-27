@@ -1,0 +1,238 @@
+---
+# ============================================================
+# Epic 2.1 - Kogito Deployment on Kubernetes
+# ============================================================
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kogito-loan-process
+  namespace: kogito-poc
+  labels:
+    app: kogito-loan-process
+    version: "1.0.0"
+    component: process-service
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: kogito-loan-process
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app: kogito-loan-process
+        version: "1.0.0"
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/q/metrics"
+        prometheus.io/port: "8080"
+    spec:
+      serviceAccountName: kogito-loan-sa
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+      containers:
+        - name: kogito-loan-process
+          image: localhost:5000/poc/kogito-loan-process:1.0.0-SNAPSHOT
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+              name: http
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: kogito-loan-config
+            - secretRef:
+                name: kogito-db-secret
+            - secretRef:
+                name: keycloak-client-secret
+          resources:
+            requests:
+              cpu: "250m"
+              memory: "256Mi"
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+          livenessProbe:
+            httpGet:
+              path: /q/health/live
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /q/health/ready
+              port: 8080
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 5
+          startupProbe:
+            httpGet:
+              path: /q/health/started
+              port: 8080
+            failureThreshold: 30
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp-dir
+              mountPath: /tmp
+      volumes:
+        - name: tmp-dir
+          emptyDir: {}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kogito-loan-process
+  namespace: kogito-poc
+  labels:
+    app: kogito-loan-process
+spec:
+  selector:
+    app: kogito-loan-process
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+      protocol: TCP
+  type: ClusterIP
+
+---
+# ── HorizontalPodAutoscaler (Epic 2.1) ───────────────────────
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: kogito-loan-hpa
+  namespace: kogito-poc
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: kogito-loan-process
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 80
+
+---
+# ── Ingress: Kogito API ───────────────────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kogito-loan-ingress
+  namespace: kogito-poc
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+    nginx.ingress.kubernetes.io/ssl-redirect: "false"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: kogito.poc.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: kogito-loan-process
+                port:
+                  number: 80
+
+---
+# ============================================================
+# Camunda 7 Deployment (Source - Coexistence mode - Epic 1.3)
+# ============================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: camunda7-loan-process
+  namespace: camunda7-poc
+  labels:
+    app: camunda7-loan-process
+    version: "1.0.0"
+    component: legacy-process-service
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: camunda7-loan-process
+  template:
+    metadata:
+      labels:
+        app: camunda7-loan-process
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: "/actuator/prometheus"
+        prometheus.io/port: "8080"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: camunda7-loan-process
+          image: localhost:5000/camunda7-loan:1.0.0-SNAPSHOT
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: camunda7-config
+            - secretRef:
+                name: camunda7-db-secret
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "1000m"
+              memory: "1Gi"
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: 8080
+            initialDelaySeconds: 45
+            periodSeconds: 15
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: camunda7-loan-process
+  namespace: camunda7-poc
+spec:
+  selector:
+    app: camunda7-loan-process
+  ports:
+    - name: http
+      port: 80
+      targetPort: 8080
+  type: ClusterIP

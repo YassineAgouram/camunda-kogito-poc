@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+             xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/"
+             xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/"
+             id="credit-scoring-dmn"
+             name="Credit Scoring Rules"
+             namespace="https://poc.migration/kogito/dmn">
+
+  <!--
+    DMN - Règles de décision de scoring crédit
+    Epic 3.1 - Standards de modélisation DMN cible
+    Migration: remplace les conditions Java inline dans CreditScoringWorker
+  -->
+
+  <!-- ── Input Data ─────────────────────────────────────── -->
+  <inputData id="InputData_CreditScore" name="creditScore">
+    <variable id="Var_CreditScore" name="creditScore" typeRef="number"/>
+  </inputData>
+
+  <inputData id="InputData_Amount" name="requestedAmount">
+    <variable id="Var_Amount" name="requestedAmount" typeRef="number"/>
+  </inputData>
+
+  <inputData id="InputData_Purpose" name="loanPurpose">
+    <variable id="Var_Purpose" name="loanPurpose" typeRef="string"/>
+  </inputData>
+
+  <!-- ── Decision: Loan Eligibility ────────────────────── -->
+  <decision id="Decision_LoanEligibility" name="Loan Eligibility">
+    <variable id="Var_Decision" name="loanEligibility" typeRef="string"/>
+
+    <informationRequirement id="IR_Score">
+      <requiredInput href="#InputData_CreditScore"/>
+    </informationRequirement>
+    <informationRequirement id="IR_Amount">
+      <requiredInput href="#InputData_Amount"/>
+    </informationRequirement>
+    <informationRequirement id="IR_Purpose">
+      <requiredInput href="#InputData_Purpose"/>
+    </informationRequirement>
+
+    <decisionTable id="DT_LoanEligibility"
+                   hitPolicy="FIRST"
+                   preferredOrientation="Rule-as-Row">
+
+      <!-- Inputs -->
+      <input id="In_Score" label="Credit Score">
+        <inputExpression id="InExpr_Score" typeRef="number">
+          <text>creditScore</text>
+        </inputExpression>
+      </input>
+
+      <input id="In_Amount" label="Requested Amount">
+        <inputExpression id="InExpr_Amount" typeRef="number">
+          <text>requestedAmount</text>
+        </inputExpression>
+      </input>
+
+      <input id="In_Purpose" label="Loan Purpose">
+        <inputExpression id="InExpr_Purpose" typeRef="string">
+          <text>loanPurpose</text>
+        </inputExpression>
+      </input>
+
+      <!-- Output -->
+      <output id="Out_Decision" label="Eligibility Decision"
+              name="loanEligibility" typeRef="string"/>
+      <output id="Out_Reason" label="Decision Reason"
+              name="decisionReason" typeRef="string"/>
+      <output id="Out_MaxAmount" label="Max Approved Amount"
+              name="maxApprovedAmount" typeRef="number"/>
+
+      <!-- ── Rules ──────────────────────────────────────────── -->
+
+      <!-- R1: High score, any purpose → Auto Approve -->
+      <rule id="R1">
+        <description>High credit score — auto approve</description>
+        <inputEntry id="R1_In1"><text>&gt;= 700</text></inputEntry>
+        <inputEntry id="R1_In2"><text>&lt;= 500000</text></inputEntry>
+        <inputEntry id="R1_In3"><text></text></inputEntry>
+        <outputEntry id="R1_Out1"><text>"APPROVED"</text></outputEntry>
+        <outputEntry id="R1_Out2"><text>"AUTO_HIGH_SCORE"</text></outputEntry>
+        <outputEntry id="R1_Out3"><text>requestedAmount</text></outputEntry>
+      </rule>
+
+      <!-- R2: Medium score, small amount → Auto Approve -->
+      <rule id="R2">
+        <description>Medium score, conservative amount</description>
+        <inputEntry id="R2_In1"><text>[600..699]</text></inputEntry>
+        <inputEntry id="R2_In2"><text>&lt;= 100000</text></inputEntry>
+        <inputEntry id="R2_In3"><text></text></inputEntry>
+        <outputEntry id="R2_Out1"><text>"APPROVED"</text></outputEntry>
+        <outputEntry id="R2_Out2"><text>"AUTO_MEDIUM_SCORE_LOW_AMOUNT"</text></outputEntry>
+        <outputEntry id="R2_Out3"><text>requestedAmount</text></outputEntry>
+      </rule>
+
+      <!-- R3: Medium score, large amount → Manual Review -->
+      <rule id="R3">
+        <description>Medium score, large amount → human review</description>
+        <inputEntry id="R3_In1"><text>[500..699]</text></inputEntry>
+        <inputEntry id="R3_In2"><text>&gt; 100000</text></inputEntry>
+        <inputEntry id="R3_In3"><text></text></inputEntry>
+        <outputEntry id="R3_Out1"><text>"MANUAL_REVIEW"</text></outputEntry>
+        <outputEntry id="R3_Out2"><text>"MEDIUM_SCORE_HIGH_AMOUNT"</text></outputEntry>
+        <outputEntry id="R3_Out3"><text>100000</text></outputEntry>
+      </rule>
+
+      <!-- R4: Medium score, HOME purpose → Approve with reduced amount -->
+      <rule id="R4">
+        <description>Medium score but HOME purpose is safer</description>
+        <inputEntry id="R4_In1"><text>[500..699]</text></inputEntry>
+        <inputEntry id="R4_In2"><text>[50000..200000]</text></inputEntry>
+        <inputEntry id="R4_In3"><text>"HOME_PURCHASE","HOME_RENOVATION"</text></inputEntry>
+        <outputEntry id="R4_Out1"><text>"APPROVED"</text></outputEntry>
+        <outputEntry id="R4_Out2"><text>"MEDIUM_SCORE_HOME_PURPOSE"</text></outputEntry>
+        <outputEntry id="R4_Out3"><text>requestedAmount * 0.9</text></outputEntry>
+      </rule>
+
+      <!-- R5: Low score → Auto Reject -->
+      <rule id="R5">
+        <description>Low credit score — auto reject</description>
+        <inputEntry id="R5_In1"><text>&lt; 500</text></inputEntry>
+        <inputEntry id="R5_In2"><text></text></inputEntry>
+        <inputEntry id="R5_In3"><text></text></inputEntry>
+        <outputEntry id="R5_Out1"><text>"REJECTED"</text></outputEntry>
+        <outputEntry id="R5_Out2"><text>"LOW_CREDIT_SCORE"</text></outputEntry>
+        <outputEntry id="R5_Out3"><text>0</text></outputEntry>
+      </rule>
+
+      <!-- R6: Fallback → Manual Review -->
+      <rule id="R6">
+        <description>Default fallback — manual review</description>
+        <inputEntry id="R6_In1"><text></text></inputEntry>
+        <inputEntry id="R6_In2"><text></text></inputEntry>
+        <inputEntry id="R6_In3"><text></text></inputEntry>
+        <outputEntry id="R6_Out1"><text>"MANUAL_REVIEW"</text></outputEntry>
+        <outputEntry id="R6_Out2"><text>"DEFAULT_FALLBACK"</text></outputEntry>
+        <outputEntry id="R6_Out3"><text>0</text></outputEntry>
+      </rule>
+
+    </decisionTable>
+  </decision>
+
+</definitions>

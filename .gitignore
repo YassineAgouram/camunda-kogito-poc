@@ -1,0 +1,35 @@
+# Maven
+target/
+*.class
+*.jar
+!*-sources.jar
+
+# IDE
+.idea/
+*.iml
+.eclipse/
+.settings/
+.classpath
+.project
+*.swp
+*.swo
+
+# Docker
+.dockerignore
+
+# Runtime
+benchmark-results/
+load-test-results/
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets (never commit real secrets)
+*.env
+.env.local
+secrets/
+
+# Kubernetes generated
+kubeconfig

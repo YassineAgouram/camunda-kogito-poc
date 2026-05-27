@@ -1,0 +1,25 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: "15s"
+    version: 1
+    editable: false
+
+  - name: PostgreSQL-Kogito
+    type: postgres
+    url: postgres-kogito:5432
+    database: kogito
+    user: kogito
+    secureJsonData:
+      password: kogito123
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1500
+    version: 1
+    editable: false

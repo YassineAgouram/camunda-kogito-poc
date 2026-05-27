@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:camunda="http://camunda.org/schema/1.0/bpmn"
+             xmlns:activiti="http://activiti.org/bpmn"
+             xmlns:di="http://www.omg.org/spec/DD/20100524/DI"
+             xmlns:dc="http://www.omg.org/spec/DD/20100524/DC"
+             xmlns:bioc="http://bpmn.io/schema/bpmn/biocolor/1.0"
+             targetNamespace="http://poc.migration/camunda7"
+             exporter="Camunda Modeler"
+             exporterVersion="5.x">
+
+  <process id="loan-approval" name="Loan Approval Process" isExecutable="true">
+
+    <!-- Start Event -->
+    <startEvent id="StartEvent_1" name="Loan Request Received">
+      <outgoing>Flow_start_to_validate</outgoing>
+    </startEvent>
+
+    <!-- Validate Application Service Task -->
+    <serviceTask id="Task_ValidateApplication" name="Validate Application"
+                 camunda:delegateExpression="${validateApplicationDelegate}">
+      <incoming>Flow_start_to_validate</incoming>
+      <outgoing>Flow_validate_to_gateway</outgoing>
+    </serviceTask>
+
+    <!-- Validation Gateway -->
+    <exclusiveGateway id="Gateway_Validation" name="Application Valid?">
+      <incoming>Flow_validate_to_gateway</incoming>
+      <outgoing>Flow_valid_to_score</outgoing>
+      <outgoing>Flow_invalid_to_reject</outgoing>
+    </exclusiveGateway>
+
+    <!-- Credit Scoring Service Task (External Task) -->
+    <serviceTask id="Task_CreditScoring" name="Credit Scoring"
+                 camunda:type="external"
+                 camunda:topic="credit-scoring">
+      <incoming>Flow_valid_to_score</incoming>
+      <outgoing>Flow_score_to_decision</outgoing>
+    </serviceTask>
+
+    <!-- Decision Gateway -->
+    <exclusiveGateway id="Gateway_Decision" name="Score Sufficient?">
+      <incoming>Flow_score_to_decision</incoming>
+      <outgoing>Flow_approved_to_notify</outgoing>
+      <outgoing>Flow_rejected_to_notify</outgoing>
+    </exclusiveGateway>
+
+    <!-- Human Review User Task -->
+    <userTask id="Task_HumanReview" name="Manual Review"
+              camunda:assignee="${loanOfficer}"
+              camunda:formKey="loan-review-form">
+      <incoming>Flow_borderline_to_review</incoming>
+      <outgoing>Flow_review_to_decision2</outgoing>
+    </userTask>
+
+    <!-- Send Approval Notification -->
+    <serviceTask id="Task_SendApproval" name="Send Approval"
+                 camunda:delegateExpression="${sendNotificationDelegate}">
+      <incoming>Flow_approved_to_notify</incoming>
+      <incoming>Flow_review_approved</incoming>
+      <outgoing>Flow_approval_to_end</outgoing>
+    </serviceTask>
+
+    <!-- Send Rejection Notification -->
+    <serviceTask id="Task_SendRejection" name="Send Rejection"
+                 camunda:delegateExpression="${sendNotificationDelegate}">
+      <incoming>Flow_rejected_to_notify</incoming>
+      <incoming>Flow_invalid_to_reject</incoming>
+      <incoming>Flow_review_rejected</incoming>
+      <outgoing>Flow_rejection_to_end</outgoing>
+    </serviceTask>
+
+    <!-- Review Decision Gateway -->
+    <exclusiveGateway id="Gateway_ReviewDecision" name="Review Decision?">
+      <incoming>Flow_review_to_decision2</incoming>
+      <outgoing>Flow_review_approved</outgoing>
+      <outgoing>Flow_review_rejected</outgoing>
+    </exclusiveGateway>
+
+    <!-- End Events -->
+    <endEvent id="EndEvent_Approved" name="Loan Approved">
+      <incoming>Flow_approval_to_end</incoming>
+    </endEvent>
+
+    <endEvent id="EndEvent_Rejected" name="Loan Rejected">
+      <incoming>Flow_rejection_to_end</incoming>
+    </endEvent>
+
+    <!-- Sequence Flows -->
+    <sequenceFlow id="Flow_start_to_validate" sourceRef="StartEvent_1" targetRef="Task_ValidateApplication"/>
+    <sequenceFlow id="Flow_validate_to_gateway" sourceRef="Task_ValidateApplication" targetRef="Gateway_Validation"/>
+    <sequenceFlow id="Flow_valid_to_score" name="Valid" sourceRef="Gateway_Validation" targetRef="Task_CreditScoring">
+      <conditionExpression xsi:type="tFormalExpression">${applicationValid == true}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_invalid_to_reject" name="Invalid" sourceRef="Gateway_Validation" targetRef="Task_SendRejection">
+      <conditionExpression xsi:type="tFormalExpression">${applicationValid == false}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_score_to_decision" sourceRef="Task_CreditScoring" targetRef="Gateway_Decision"/>
+    <sequenceFlow id="Flow_approved_to_notify" name="Score >= 700" sourceRef="Gateway_Decision" targetRef="Task_SendApproval">
+      <conditionExpression xsi:type="tFormalExpression">${creditScore >= 700}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_rejected_to_notify" name="Score &lt; 500" sourceRef="Gateway_Decision" targetRef="Task_SendRejection">
+      <conditionExpression xsi:type="tFormalExpression">${creditScore &lt; 500}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_borderline_to_review" name="500-699" sourceRef="Gateway_Decision" targetRef="Task_HumanReview">
+      <conditionExpression xsi:type="tFormalExpression">${creditScore >= 500 &amp;&amp; creditScore &lt; 700}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_review_to_decision2" sourceRef="Task_HumanReview" targetRef="Gateway_ReviewDecision"/>
+    <sequenceFlow id="Flow_review_approved" name="Approved" sourceRef="Gateway_ReviewDecision" targetRef="Task_SendApproval">
+      <conditionExpression xsi:type="tFormalExpression">${reviewDecision == 'APPROVED'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_review_rejected" name="Rejected" sourceRef="Gateway_ReviewDecision" targetRef="Task_SendRejection">
+      <conditionExpression xsi:type="tFormalExpression">${reviewDecision == 'REJECTED'}</conditionExpression>
+    </sequenceFlow>
+    <sequenceFlow id="Flow_approval_to_end" sourceRef="Task_SendApproval" targetRef="EndEvent_Approved"/>
+    <sequenceFlow id="Flow_rejection_to_end" sourceRef="Task_SendRejection" targetRef="EndEvent_Rejected"/>
+
+  </process>
+</definitions>

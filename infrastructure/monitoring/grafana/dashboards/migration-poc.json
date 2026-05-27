@@ -1,0 +1,161 @@
+{
+  "title": "Camunda7 → Kogito Migration PoC Dashboard",
+  "uid": "migration-poc-overview",
+  "tags": ["migration", "kogito", "camunda", "poc"],
+  "schemaVersion": 38,
+  "version": 1,
+  "refresh": "10s",
+  "time": { "from": "now-1h", "to": "now" },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Loan Processes Started",
+      "type": "stat",
+      "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "expr": "sum(loan_process_started_total)",
+          "legendFormat": "Total Started",
+          "datasource": "Prometheus"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "thresholds" },
+          "thresholds": { "steps": [{ "value": 0, "color": "green" }] }
+        }
+      }
+    },
+    {
+      "id": 2,
+      "title": "Camunda7 vs Kogito - Process Throughput",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "rate(loan_process_started_total{application=\"camunda7-loan-process\"}[1m])",
+          "legendFormat": "Camunda 7 - Starts/min"
+        },
+        {
+          "expr": "rate(loan_process_started_total{application=\"kogito-loan-process\"}[1m])",
+          "legendFormat": "Kogito - Starts/min"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Credit Scoring Distribution",
+      "type": "piechart",
+      "gridPos": { "x": 12, "y": 4, "w": 6, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (range) (loan_credit_scoring_total)",
+          "legendFormat": "{{range}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Loan Decision Breakdown",
+      "type": "piechart",
+      "gridPos": { "x": 18, "y": 4, "w": 6, "h": 8 },
+      "targets": [
+        {
+          "expr": "sum by (decision) (loan_notifications_sent_total)",
+          "legendFormat": "{{decision}}"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Validation Duration (p95) - ms",
+      "type": "stat",
+      "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, rate(loan_validation_duration_seconds_bucket[5m])) * 1000",
+          "legendFormat": "p95 ms"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ms",
+          "thresholds": { "steps": [
+            { "value": 0,    "color": "green" },
+            { "value": 100,  "color": "yellow" },
+            { "value": 500,  "color": "red" }
+          ]}
+        }
+      }
+    },
+    {
+      "id": 6,
+      "title": "HTTP Request Rate",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "rate(http_server_requests_seconds_count{application=\"kogito-loan-process\"}[1m])",
+          "legendFormat": "Kogito - {{uri}} {{status}}"
+        },
+        {
+          "expr": "rate(http_server_requests_seconds_count{application=\"camunda7-loan-process\"}[1m])",
+          "legendFormat": "Camunda7 - {{uri}} {{status}}"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "JVM Memory Usage",
+      "type": "timeseries",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 8 },
+      "targets": [
+        {
+          "expr": "jvm_memory_used_bytes{application=\"kogito-loan-process\", area=\"heap\"}",
+          "legendFormat": "Kogito Heap"
+        },
+        {
+          "expr": "jvm_memory_used_bytes{application=\"camunda7-loan-process\", area=\"heap\"}",
+          "legendFormat": "Camunda7 Heap"
+        }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" } }
+    },
+    {
+      "id": 8,
+      "title": "Kafka Messages - Lag",
+      "type": "timeseries",
+      "gridPos": { "x": 0, "y": 20, "w": 12, "h": 6 },
+      "targets": [
+        {
+          "expr": "kafka_consumergroup_lag{group=\"kogito-loan-group\"}",
+          "legendFormat": "Consumer Lag - {{topic}}"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Kafka Notifications Sent",
+      "type": "stat",
+      "gridPos": { "x": 12, "y": 20, "w": 6, "h": 6 },
+      "targets": [
+        {
+          "expr": "sum(loan_notifications_sent_total)",
+          "legendFormat": "Notifications"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Active Process Instances (Kogito)",
+      "type": "stat",
+      "gridPos": { "x": 18, "y": 0, "w": 6, "h": 4 },
+      "targets": [
+        {
+          "expr": "sum(kogito_process_instance_running_total)",
+          "legendFormat": "Running"
+        }
+      ]
+    }
+  ]
+}

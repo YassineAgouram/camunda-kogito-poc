@@ -1,0 +1,177 @@
+---
+# ================================================================
+# PostgreSQL Deployments — Epic 2.4
+# Two isolated instances: Camunda 7 + Kogito
+# Production: use CloudNativePG or Zalando Postgres Operator
+# ================================================================
+
+# ── PersistentVolumeClaims ────────────────────────────────────
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-camunda-pvc
+  namespace: camunda7-poc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: postgres-kogito-pvc
+  namespace: kogito-poc
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 5Gi
+
+---
+# ── PostgreSQL Camunda 7 ──────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-camunda
+  namespace: camunda7-poc
+  labels:
+    app: postgres-camunda
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-camunda
+  template:
+    metadata:
+      labels:
+        app: postgres-camunda
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: camunda7
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: camunda7-db-secret
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: camunda7-db-secret
+                  key: DB_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+            - name: init-sql
+              mountPath: /docker-entrypoint-initdb.d
+          resources:
+            requests: { cpu: "200m", memory: "256Mi" }
+            limits:   { cpu: "500m", memory: "512Mi" }
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "camunda", "-d", "camunda7"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: postgres-camunda-pvc
+        - name: init-sql
+          configMap:
+            name: postgres-camunda-init
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-camunda
+  namespace: camunda7-poc
+spec:
+  selector:
+    app: postgres-camunda
+  ports:
+    - port: 5432
+      targetPort: 5432
+  type: ClusterIP
+
+---
+# ── PostgreSQL Kogito ─────────────────────────────────────────
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-kogito
+  namespace: kogito-poc
+  labels:
+    app: postgres-kogito
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres-kogito
+  template:
+    metadata:
+      labels:
+        app: postgres-kogito
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:15-alpine
+          ports:
+            - containerPort: 5432
+          env:
+            - name: POSTGRES_DB
+              value: kogito
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: kogito-db-secret
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: kogito-db-secret
+                  key: DB_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: postgres-data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests: { cpu: "200m", memory: "256Mi" }
+            limits:   { cpu: "500m", memory: "512Mi" }
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "kogito", "-d", "kogito"]
+            initialDelaySeconds: 15
+            periodSeconds: 10
+      volumes:
+        - name: postgres-data
+          persistentVolumeClaim:
+            claimName: postgres-kogito-pvc
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-kogito
+  namespace: kogito-poc
+spec:
+  selector:
+    app: postgres-kogito
+  ports:
+    - port: 5432
+      targetPort: 5432
+  type: ClusterIP

@@ -1,0 +1,273 @@
+version: "3.9"
+
+# ================================================================
+# Camunda7 → Kogito Migration PoC — Local Docker Compose Stack
+# Epic 2.4 : Middleware deployment
+# ================================================================
+
+networks:
+  poc-network:
+    driver: bridge
+    name: poc-network
+
+volumes:
+  postgres-camunda-data:
+  postgres-kogito-data:
+  kafka-data:
+  keycloak-data:
+  prometheus-data:
+  grafana-data:
+
+# ── Registry (local image push) ──────────────────────────────────
+services:
+  registry:
+    image: registry:2
+    container_name: local-registry
+    ports:
+      - "5000:5000"
+    restart: unless-stopped
+    networks:
+      - poc-network
+
+  # ── PostgreSQL for Camunda 7 ─────────────────────────────────
+  postgres-camunda:
+    image: postgres:15-alpine
+    container_name: postgres-camunda
+    environment:
+      POSTGRES_DB: camunda7
+      POSTGRES_USER: camunda
+      POSTGRES_PASSWORD: camunda123
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-camunda-data:/var/lib/postgresql/data
+      - ./infrastructure/postgresql/init-camunda.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U camunda -d camunda7"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - poc-network
+
+  # ── PostgreSQL for Kogito ─────────────────────────────────────
+  postgres-kogito:
+    image: postgres:15-alpine
+    container_name: postgres-kogito
+    environment:
+      POSTGRES_DB: kogito
+      POSTGRES_USER: kogito
+      POSTGRES_PASSWORD: kogito123
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-kogito-data:/var/lib/postgresql/data
+      - ./infrastructure/postgresql/init-kogito.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kogito -d kogito"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - poc-network
+
+  # ── Kafka + Zookeeper (Strimzi-like local setup) ──────────────
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "2181"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    container_name: kafka
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "9092:9092"
+      - "9094:9094"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: kafka-ui
+    depends_on:
+      kafka:
+        condition: service_healthy
+    ports:
+      - "9080:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:29092
+    networks:
+      - poc-network
+
+  # ── Keycloak (Epic 2.2 - OIDC/SSO) ──────────────────────────
+  keycloak:
+    image: quay.io/keycloak/keycloak:24.0.3
+    container_name: keycloak
+    command: start-dev --import-realm
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin123
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres-kogito:5432/kogito
+      KC_DB_USERNAME: kogito
+      KC_DB_PASSWORD: kogito123
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+    ports:
+      - "8180:8080"
+    volumes:
+      - ./infrastructure/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json
+    depends_on:
+      postgres-kogito:
+        condition: service_healthy
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health/ready || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+
+  # ── Camunda 7 Application ─────────────────────────────────────
+  camunda7-app:
+    image: localhost:5000/camunda7-loan:1.0.0-SNAPSHOT
+    container_name: camunda7-app
+    build:
+      context: ./camunda7
+      dockerfile: Dockerfile
+    depends_on:
+      postgres-camunda:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      DB_HOST: postgres-camunda
+      DB_PORT: 5432
+      DB_NAME: camunda7
+      DB_USER: camunda
+      DB_PASSWORD: camunda123
+      KAFKA_BOOTSTRAP: kafka:29092
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: loan-poc
+      CAMUNDA_ADMIN_PASSWORD: admin123
+      ENV: local
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/actuator/health || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
+  # ── Kogito Application ────────────────────────────────────────
+  kogito-app:
+    image: localhost:5000/poc/kogito-loan-process:1.0.0-SNAPSHOT
+    container_name: kogito-app
+    build:
+      context: ./kogito
+      dockerfile: Dockerfile
+    depends_on:
+      postgres-kogito:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    ports:
+      - "8081:8080"
+    environment:
+      DB_HOST: postgres-kogito
+      DB_PORT: 5432
+      DB_NAME: kogito
+      DB_USER: kogito
+      DB_PASSWORD: kogito123
+      KAFKA_BOOTSTRAP: kafka:29092
+      KEYCLOAK_URL: http://keycloak:8080
+      KEYCLOAK_REALM: loan-poc
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
+      ENV: local
+    networks:
+      - poc-network
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/q/health/live || exit 1"]
+      interval: 20s
+      timeout: 10s
+      retries: 10
+
+  # ── Prometheus (Epic 2.3) ─────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:v2.51.2
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infrastructure/monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+      - '--web.enable-lifecycle'
+    networks:
+      - poc-network
+
+  # ── Grafana (Epic 2.3) ────────────────────────────────────────
+  grafana:
+    image: grafana/grafana:10.4.2
+    container_name: grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin123
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./infrastructure/monitoring/grafana/provisioning:/etc/grafana/provisioning
+      - ./infrastructure/monitoring/grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - prometheus
+    networks:
+      - poc-network
+
+  # ── Jaeger Tracing (Epic 2.3) ─────────────────────────────────
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    container_name: jaeger
+    ports:
+      - "16686:16686"  # UI
+      - "4317:4317"    # OTLP gRPC
+      - "4318:4318"    # OTLP HTTP
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    networks:
+      - poc-network

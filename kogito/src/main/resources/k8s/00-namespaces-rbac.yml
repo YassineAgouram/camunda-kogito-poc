@@ -1,0 +1,157 @@
+---
+# ============================================================
+# Epic 2.1 - Kubernetes Namespaces
+# Epic 2.2 - RBAC & Security
+# ============================================================
+
+# ── Namespace: kogito-poc ─────────────────────────────────────
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: kogito-poc
+  labels:
+    project: migration-poc
+    team: engineering
+    environment: local
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: camunda7-poc
+  labels:
+    project: migration-poc
+    team: engineering
+    environment: local
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    project: migration-poc
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: messaging
+  labels:
+    project: migration-poc
+
+---
+# ── ServiceAccount: kogito-loan-sa ───────────────────────────
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kogito-loan-sa
+  namespace: kogito-poc
+  labels:
+    app: kogito-loan-process
+
+---
+# ── Role: kogito-loan-role ────────────────────────────────────
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: kogito-loan-role
+  namespace: kogito-poc
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps", "secrets"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: kogito-loan-rolebinding
+  namespace: kogito-poc
+subjects:
+  - kind: ServiceAccount
+    name: kogito-loan-sa
+    namespace: kogito-poc
+roleRef:
+  kind: Role
+  apiGroup: rbac.authorization.k8s.io
+  name: kogito-loan-role
+
+---
+# ── NetworkPolicy: default deny all ──────────────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: kogito-poc
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# ── NetworkPolicy: allow kogito app traffic ───────────────────
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kogito-loan-netpol
+  namespace: kogito-poc
+spec:
+  podSelector:
+    matchLabels:
+      app: kogito-loan-process
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - protocol: TCP
+          port: 8080
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+        - podSelector:
+            matchLabels:
+              app: prometheus
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Allow PostgreSQL
+    - to:
+        - podSelector:
+            matchLabels:
+              app: postgres-kogito
+      ports:
+        - protocol: TCP
+          port: 5432
+    # Allow Kafka
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: messaging
+      ports:
+        - protocol: TCP
+          port: 29092
+    # Allow Keycloak
+    - to:
+        - podSelector:
+            matchLabels:
+              app: keycloak
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Allow DNS
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
